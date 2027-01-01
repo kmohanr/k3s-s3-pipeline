@@ -28,6 +28,19 @@ except ClientError as e:
 raw = resp["Body"].read().decode("utf-8-sig")
 reader = csv.DictReader(io.StringIO(raw))
 
+# Normalize header names (strip spaces and lowercase)
+if reader.fieldnames:
+    print(f"Detected CSV headers: {reader.fieldnames}")
+    reader.fieldnames = [h.strip().lower() for h in reader.fieldnames]
+else:
+    print("ALERT [EMPTY_FILE]: CSV file has no headers or is empty.")
+    sys.exit(1)
+
+required = {"shop_id", "amount"}
+if not required.issubset(set(reader.fieldnames)):
+    print(f"ALERT [SCHEMA_MISMATCH]: Expected columns {sorted(required)}, found {reader.fieldnames}")
+    sys.exit(1)
+
 stats = defaultdict(lambda: {"orders": 0, "total_amount": 0.0})
 total_orders = 0
 total_amount = 0.0
