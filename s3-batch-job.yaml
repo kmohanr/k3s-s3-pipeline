@@ -1,0 +1,24 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: shop-sales-s3-job
+  namespace: data-pipeline
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: s3-worker
+          image: python:3.12-slim
+          command: ["sh", "-c", "pip install --no-cache-dir -q boto3 && python /app/job.py"]
+          envFrom:
+            - secretRef:
+                name: aws-s3-secret
+          volumeMounts:
+            - name: script-vol
+              mountPath: /app
+      volumes:
+        - name: script-vol
+          configMap:
+            name: s3-job-script
