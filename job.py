@@ -1,51 +1,57 @@
 import csv
 import io
 import os
+import sys
 from collections import defaultdict
+from datetime import datetime, timezone
 import boto3
+from botocore.exceptions import ClientError
 
-bucket = os.environ["S3_BUCKET"]
-input_key = os.environ.get("INPUT_KEY", "input/orders.csv")
-output_key = os.environ.get("OUTPUT_KEY", "output/shop_kpi.csv")
+BUCKET = os.environ.get("S3_BUCKET", "mohan-kpi-lab-2026")
+RUN_DATE = os.environ.get("RUN_DATE") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+INPUT_KEY = f"input/orders_{RUN_DATE}.csv"
+OUTPUT_KEY = f"output/shop_kpi_{RUN_DATE}.csv"
 
 s3 = boto3.client("s3")
 
-print(f"Reading s3://{bucket}/{input_key} ...")
-obj = s3.get_object(Bucket=bucket, Key=input_key)
-body = obj["Body"].read().decode("utf-8-sig").splitlines()
+print(f"Checking s3://{BUCKET}/{INPUT_KEY} ...")
+try:
+    resp = s3.get_object(Bucket=BUCKET, Key=INPUT_KEY)
+except ClientError as e:
+    code = e.response.get("Error", {}).get("Code", "Unknown")
+    if code in ("NoSuchKey", "404"):
+        print(f"ALERT [MISSING_FILE]: Expected upstream SFTP drop s3://{BUCKET}/{INPUT_KEY} not found.")
+        print("ACTION: Notify upstream SFTP team on the alert thread and re-run once uploaded.")
+        sys.exit(1)
+    raise
 
-totals = defaultdict(lambda: {"orders": 0, "total_amount": 0})
-reader = csv.reader(body)
+raw = resp["Body"].read().decode("utf-8-sig")
+reader = csv.DictReader(io.StringIO(raw))
+
+stats = defaultdict(lambda: {"orders": 0, "total_amount": 0.0})
+total_orders = 0
+total_amount = 0.0
 
 for row in reader:
-    if not row or len(row) < 3:
-        continue
-    if row[0].strip().lower() == "shop":
-        continue
-    shop = row[0].strip()
-    amount = int(row[2].strip())
-    totals[shop]["orders"] += 1
-    totals[shop]["total_amount"] += amount
+    shop = row["shop_id"].strip()
+    amount = float(row["amount"])
+    stats[shop]["orders"] += 1
+    stats[shop]["total_amount"] += amount
+    total_orders += 1
+    total_amount += amount
 
-out_buf = io.StringIO()
-writer = csv.writer(out_buf)
-writer.writerow(["shop", "orders", "total_amount"])
-
-grand_orders = 0
-grand_amount = 0
-for shop in sorted(totals.keys()):
-    orders = totals[shop]["orders"]
-    amt = totals[shop]["total_amount"]
-    writer.writerow([shop, orders, amt])
-    grand_orders += orders
-    grand_amount += amt
+out = io.StringIO()
+writer = csv.writer(out)
+writer.writerow(["shop_id", "order_count", "total_amount"])
+for shop in sorted(stats):
+    writer.writerow([shop, stats[shop]["orders"], int(stats[shop]["total_amount"])])
 
 s3.put_object(
-    Bucket=bucket,
-    Key=output_key,
-    Body=out_buf.getvalue().encode("utf-8-sig"),
+    Bucket=BUCKET,
+    Key=OUTPUT_KEY,
+    Body=out.getvalue().encode("utf-8"),
     ContentType="text/csv",
 )
 
-print(f"SUCCESS: Wrote s3://{bucket}/{output_key}")
-print(f"Summary -> Shops: {len(totals)}, Orders: {grand_orders}, Total Amount: {grand_amount}")
+print(f"SUCCESS: Wrote s3://{BUCKET}/{OUTPUT_KEY}")
+print(f"Summary -> Date: {RUN_DATE}, Shops: {len(stats)}, Orders: {total_orders}, Total Amount: {int(total_amount)}")
