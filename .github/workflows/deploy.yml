@@ -1,0 +1,24 @@
+name: Deploy Pipeline to RHEL k3s
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    env:
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+    steps:
+      - name: Checkout latest code
+        uses: actions/checkout@v4
+
+      - name: Update Python ConfigMap and re-run Job
+        run: |
+          kubectl create configmap s3-job-script \
+            --namespace data-pipeline \
+            --from-file=job.py=job.py \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl delete job shop-sales-s3-job -n data-pipeline --ignore-not-found
+          kubectl apply -f s3-batch-job.yaml
